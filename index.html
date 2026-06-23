@@ -89,6 +89,8 @@
   .pv b{color:var(--ink)}
   .status{font-size:.85rem;color:var(--muted);margin-top:10px;min-height:20px}
   .status.win{color:var(--good);font-weight:600}
+  .turnind{margin-top:10px;font-size:.92rem;font-weight:600;color:var(--accent2);min-height:24px}
+  .turnind.you{color:var(--good)}
   .imgbox{margin-top:8px;border:1px dashed var(--line);border-radius:12px;padding:10px;text-align:center}
   .imgbox img{max-width:100%;border-radius:8px;display:none;margin-top:8px}
   .hint{font-size:.76rem;color:var(--muted)}
@@ -153,10 +155,23 @@
     <!-- play controls -->
     <div id="playControls" style="display:none">
       <div class="row" style="margin-top:12px">
+        <div class="seg" id="oppSeg">
+          <span class="lbl" style="padding:7px 4px 7px 8px">คู่แข่ง</span>
+          <button data-opp="human" class="on">👤 คน–คน</button>
+          <button data-opp="ai">🤖 กับ AI</button>
+        </div>
+        <div class="seg" id="sideSeg" style="display:none">
+          <span class="lbl" style="padding:7px 4px 7px 8px">คุณเล่น</span>
+          <button data-hc="w" class="on">ขาว</button>
+          <button data-hc="b">ดำ</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="btnNewGame">▶ เริ่มเกมใหม่</button>
         <button class="btn" id="btnUndo">↶ ย้อนกลับ</button>
         <button class="btn" id="btnFlip2">⇅ พลิกกระดาน</button>
-        <label class="chk"><input type="checkbox" id="chkAuto"> ให้ AI เดินตอบโต้อัตโนมัติ</label>
       </div>
+      <div class="turnind" id="turnInd"></div>
     </div>
   </div>
 
@@ -245,7 +260,8 @@
   const state = {
     board:startBoard(), sideToMove:'w', flipped:false, mode:'edit',
     palette:'wm', showNum:true, selected:null, legalMoves:[], bestMove:null,
-    history:[], gameOver:false, thinking:false
+    history:[], gameOver:false, thinking:false,
+    vsAI:false, humanColor:'w', aiColor:'b'
   };
 
   function curOpts(){
@@ -342,10 +358,11 @@
   }
 
   function playClick(r,c){
-    if(state.gameOver) return;
+    if(state.gameOver || state.thinking) return;
+    if(state.vsAI && state.sideToMove===state.aiColor) return; // รอ AI เดิน
     const p=state.board[r][c];
     // pick a piece of the side to move that has at least one legal move
-    if(p && p.color===state.sideToMove && hasMoveFrom(r,c)){
+    if(p && p.color===state.sideToMove && (!state.vsAI || p.color===state.humanColor) && hasMoveFrom(r,c)){
       state.selected=[r,c]; render(); return;
     }
     if(state.selected){
@@ -372,10 +389,9 @@
     recomputeLegal();
     render();
     checkGameOver();
-    setStatus('เดิน '+moveText(m)+(m.promote?' (เลื่อนเป็นฮอส ♛)':''));
-    if(!state.gameOver && byHuman && document.getElementById('chkAuto').checked){
-      setTimeout(aiRespond, 250);
-    }
+    if(!state.gameOver) setStatus('เดิน '+moveText(m)+(m.promote?' (เลื่อนเป็นฮอส ♛)':''));
+    updateTurn();
+    if(!state.gameOver) maybeAITurn();
   }
 
   function checkGameOver(){
@@ -474,16 +490,35 @@
   }
 
   function playBest(){
+    if(state.thinking) return;
     if(state.bestMove){ if(state.mode!=='play') switchMode('play'); doMove(state.bestMove,false); }
     else analyze();
   }
   function aiRespond(){
-    if(state.gameOver) return;
-    state.thinking=true; setStatus('🤖 AI กำลังคิด...');
+    if(state.gameOver || state.thinking) return;
+    state.thinking=true; updateTurn();
     runEngine(state.board, state.sideToMove, curOpts()).then(res=>{
       state.thinking=false;
-      if(res.move){ doMove(res.move,false); } else checkGameOver();
+      if(res.move){ doMove(res.move,false); } else { checkGameOver(); updateTurn(); }
     });
+  }
+
+  // ถ้าเป็นโหมดเล่นกับ AI และถึงตา AI → ให้ AI เดินเอง
+  function maybeAITurn(){
+    if(state.mode!=='play' || !state.vsAI || state.gameOver || state.thinking) return;
+    if(state.sideToMove===state.aiColor) setTimeout(aiRespond, 280);
+  }
+
+  function updateTurn(){
+    const el=document.getElementById('turnInd'); if(!el) return;
+    if(state.mode!=='play'){ el.textContent=''; el.className='turnind'; return; }
+    if(state.gameOver){ el.textContent='🏁 จบเกม'; el.className='turnind'; return; }
+    const sideTh = state.sideToMove==='w'?'ขาว':'ดำ';
+    if(state.vsAI){
+      if(state.thinking || state.sideToMove===state.aiColor){
+        el.innerHTML='<span class="spinner"></span>🤖 AI ('+sideTh+') กำลังคิด...'; el.className='turnind';
+      } else { el.textContent='👤 ตาคุณ ('+sideTh+')'; el.className='turnind you'; }
+    } else { el.textContent='ตาเดิน: '+sideTh; el.className='turnind'; }
   }
 
   function setStatus(t,win){const s=document.getElementById('status');s.textContent=t||'';s.className='status'+(win?' win':'');}
@@ -494,9 +529,9 @@
     document.querySelectorAll('#modeSeg button').forEach(b=>b.classList.toggle('on',b.dataset.mode===mode));
     document.getElementById('editControls').style.display = mode==='edit'?'':'none';
     document.getElementById('playControls').style.display = mode==='play'?'':'none';
-    if(mode==='play'){ recomputeLegal(); checkGameOver(); }
-    else setStatus('');
-    clearVerdict(); render();
+    clearVerdict();
+    if(mode==='play'){ recomputeLegal(); checkGameOver(); updateTurn(); render(); maybeAITurn(); }
+    else { setStatus(''); updateTurn(); render(); }
   }
 
   document.getElementById('modeSeg').addEventListener('click',e=>{const b=e.target.closest('button');if(b)switchMode(b.dataset.mode);});
@@ -506,7 +541,7 @@
     document.querySelectorAll('#turnSeg button').forEach(x=>x.classList.toggle('on',x.dataset.turn===state.sideToMove));
     state.selected=null; state.bestMove=null; clearVerdict();
     if(state.mode==='play'){ recomputeLegal(); state.gameOver=false; checkGameOver(); }
-    render();
+    render(); updateTurn(); maybeAITurn();
   });
   document.getElementById('palette').addEventListener('click',e=>{
     const b=e.target.closest('button'); if(!b) return;
@@ -520,9 +555,37 @@
   document.getElementById('btnFlip').onclick=()=>{state.flipped=!state.flipped;render();};
   document.getElementById('btnFlip2').onclick=()=>{state.flipped=!state.flipped;render();};
   document.getElementById('chkNum').onchange=e=>{state.showNum=e.target.checked;render();};
+
+  // --- เล่นกับ AI ---
+  document.getElementById('oppSeg').addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b||!b.dataset.opp) return;
+    state.vsAI = b.dataset.opp==='ai';
+    document.querySelectorAll('#oppSeg button').forEach(x=>x.classList.toggle('on',x===b));
+    document.getElementById('sideSeg').style.display = state.vsAI?'':'none';
+    if(state.vsAI){ state.aiColor = state.humanColor==='w'?'b':'w'; state.flipped = state.humanColor==='b'; }
+    state.selected=null; render(); updateTurn(); maybeAITurn();
+  });
+  document.getElementById('sideSeg').addEventListener('click',e=>{
+    const b=e.target.closest('button'); if(!b||!b.dataset.hc) return;
+    state.humanColor=b.dataset.hc; state.aiColor=state.humanColor==='w'?'b':'w';
+    state.flipped = state.humanColor==='b';
+    document.querySelectorAll('#sideSeg button').forEach(x=>x.classList.toggle('on',x===b));
+    state.selected=null; render(); updateTurn(); maybeAITurn();
+  });
+  document.getElementById('btnNewGame').onclick=()=>{
+    state.board=startBoard(); state.sideToMove='w'; state.history=[]; state.gameOver=false;
+    state.selected=null; state.bestMove=null; clearVerdict();
+    document.querySelectorAll('#turnSeg button').forEach(x=>x.classList.toggle('on',x.dataset.turn==='w'));
+    if(state.vsAI) state.flipped = state.humanColor==='b';
+    recomputeLegal(); updateTurn(); render(); setStatus('เริ่มเกมใหม่'); maybeAITurn();
+  };
   document.getElementById('btnUndo').onclick=()=>{
-    if(state.history.length){const h=state.history.pop();state.board=h.board;state.sideToMove=h.side;
-      state.selected=null;state.bestMove=null;state.gameOver=false;clearVerdict();recomputeLegal();render();setStatus('ย้อนกลับแล้ว');}
+    if(!state.history.length) return;
+    const pop=()=>{const h=state.history.pop();state.board=h.board;state.sideToMove=h.side;};
+    pop();
+    if(state.vsAI){ while(state.history.length && state.sideToMove!==state.humanColor) pop(); }
+    state.selected=null;state.bestMove=null;state.gameOver=false;clearVerdict();
+    recomputeLegal();updateTurn();render();setStatus('ย้อนกลับแล้ว');
   };
   document.getElementById('btnAnalyze').onclick=analyze;
   document.getElementById('btnPlayBest').onclick=playBest;
